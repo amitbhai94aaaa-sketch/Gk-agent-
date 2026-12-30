@@ -1,0 +1,60 @@
+name: GK Agent APK
+on:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract source
+        run: |
+          unzip -oq gk_src.zip
+          test -f android/src-tauri/gen/android/gradlew
+          chmod +x android/src-tauri/gen/android/gradlew
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Android SDK and NDK
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "platforms;android-36" "ndk;27.2.12479018" >/dev/null || true
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+      - name: Web build
+        working-directory: frontend
+        run: |
+          npx -y npm@11.19.0 ci 2>&1 | tee ../web.log
+          npm run build:tauri 2>&1 | tee -a ../web.log
+        shell: bash
+      - name: APK build
+        working-directory: android
+        run: ../frontend/node_modules/.bin/tauri android build --apk --debug --target aarch64 2>&1 | tee ../apk.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GK-Agent-APK
+          path: android/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+      - name: Unit tests
+        id: tests
+        continue-on-error: true
+        working-directory: android/src-tauri/gen/android
+        shell: bash
+        run: ./gradlew testArm64DebugUnitTest 2>&1 | tee ../../../../test.log
+      - name: Test result
+        if: always()
+        run: echo "Unit tests - ${{ steps.tests.outcome }}" >> $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: GK-Agent-logs
+          path: |
+            web.log
+            android/apk.log
+            test.log
+          if-no-files-found: ignore
